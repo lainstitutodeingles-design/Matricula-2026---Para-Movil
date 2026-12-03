@@ -114,6 +114,7 @@ body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
       <select id="anioSel" onchange="cambiarAnio(this.value)" style="font-size:12px;padding:3px 6px;border-radius:8px;border:1px solid var(--border2);background:var(--bg2);color:var(--text);margin-left:auto;margin-right:8px"></select>
       <div class="status"><span class="dot" id="sdot"></span><span id="slbl">Conectado</span></div>
     </div>
+    <div id="mailSt" style="font-size:11px;color:var(--text2);padding:2px 2px 6px;word-break:break-all"></div>
     <div class="searchbox">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
       <input type="text" id="buscar" placeholder="Buscar alumno..." oninput="renderLista()" autocomplete="off">
@@ -194,6 +195,7 @@ async function validarCuenta(token){
   try{
     const r=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+token}});
     const d=await r.json();
+    if(d.email){const el=document.getElementById('mailSt');if(el)el.textContent=d.email;}
     return d.email&&CORREOS_AUTORIZADOS.some(c=>c.toLowerCase()===d.email.toLowerCase());
   }catch(e){return false;}
 }
