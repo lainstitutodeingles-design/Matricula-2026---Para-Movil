@@ -239,7 +239,7 @@ function actualizarTituloAnio(){
 }
 async function cambiarAnio(y){
   y=parseInt(y);if(!y||y===anioSel)return;
-  clearTimeout(saveTimer);
+  clearTimeout(saveTimer);cargaOk=false;
   anioSel=y;driveFileId=null;logFileId=null;logEntradas=[];alumnos=[];nextId=1;
   actualizarTituloAnio();renderLista();
   await cargarDrive();
@@ -287,42 +287,89 @@ function mostrarApp(){
   document.getElementById('loginScreen').style.display='none';
   document.getElementById('appWrap').style.display='flex';
 }
+function migrarCursosDobles(lista){
+  const resultado=[];
+  let maxId=Math.max(...lista.map(a=>a.id),0);
+  lista.forEach(a=>{
+    if(a.cursos&&a.cursos.length>0){
+      a.cursos.forEach((cur,i)=>{
+        const registro={
+          id:i===0?a.id:++maxId,
+          nombre:a.nombre,
+          edad:a.edad||'',
+          tel:a.tel||'',
+          grupo:cur.grupo||'',
+          profe:cur.profe||'',
+          horario:cur.horario||'',
+          matricula:i===0?a.matricula:'',
+          pagos:{...cur.pagos},
+          baja:a.baja||cur.baja||false
+        };
+        resultado.push(registro);
+      });
+    } else {
+      resultado.push(a);
+    }
+  });
+  return resultado;
+}
+
+let cargaOk=false;
+async function elegirArchivoDrive(nombre){
+  const h={Authorization:'Bearer '+accessToken};
+  const r=await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${nombre}' and trashed=false&fields=files(id,modifiedTime)&orderBy=modifiedTime desc&pageSize=10`,{headers:h});
+  if(!r.ok)throw new Error('Drive respondio '+r.status);
+  const d=await r.json();
+  const files=d.files||[];
+  if(!files.length)return null;
+  const cand=[];
+  for(const f of files){
+    try{
+      const fr=await fetch(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`,{headers:h});
+      if(!fr.ok)continue;
+      const data=await fr.json();
+      cand.push({id:f.id,mod:f.modifiedTime,data,n:(data.alumnos||[]).length});
+    }catch(e){}
+  }
+  if(!cand.length)throw new Error('No se pudo leer '+nombre);
+  cand.sort((a,b)=>b.n-a.n||(a.mod<b.mod?1:-1));
+  return {...cand[0],otros:cand.slice(1)};
+}
 async function cargarDrive(){
+  cargaOk=false;
   sdotSet('spin');slblSet('Cargando...');
   try{
-    const r=await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileNameDatos()}' and trashed=false&fields=files(id)`,{headers:{Authorization:'Bearer '+accessToken}});
-    const d=await r.json();
-    if(d.files&&d.files.length>0){
-      driveFileId=d.files[0].id;
-      const fr=await fetch(`https://www.googleapis.com/drive/v3/files/${driveFileId}?alt=media`,{headers:{Authorization:'Bearer '+accessToken}});
-      const saved=await fr.json();
-      alumnos=saved.alumnos||[];nextId=saved.nextId||alumnos.length+1;config=saved.config||{};
+    const sel=await elegirArchivoDrive(fileNameDatos());
+    if(sel){
+      driveFileId=sel.id;cargaOk=true;
+      const saved=sel.data;
+      alumnos=migrarCursosDobles(saved.alumnos||[]);
+      nextId=Math.max(saved.nextId||1,alumnos.length?Math.max(...alumnos.map(a=>a.id))+1:1);
+      config=saved.config||{};
+      if(sel.otros.length)alert('Atencion: hay '+(sel.otros.length+1)+' archivos '+fileNameDatos()+' en Drive. Se cargo el de mas alumnos ('+sel.n+'). Revisalo desde la PC.');
       sdotSet('ok');slblSet(alumnos.length+' alumnos');poblarGrupos();
     }else if(anioSel!==2026){
       slblSet('Creando '+anioSel+'...');
       let cfg={};
-      try{
-        const r26=await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileNameDatos(2026)}' and trashed=false&fields=files(id)`,{headers:{Authorization:'Bearer '+accessToken}});
-        const d26=await r26.json();
-        if(d26.files&&d26.files.length>0){
-          const f26=await (await fetch(`https://www.googleapis.com/drive/v3/files/${d26.files[0].id}?alt=media`,{headers:{Authorization:'Bearer '+accessToken}})).json();
-          cfg=f26.config||{};
-        }
-      }catch(e){}
+      try{const s26=await elegirArchivoDrive(fileNameDatos(2026));if(s26)cfg=s26.data.config||{};}catch(e){}
       alumnos=[];nextId=1;config=cfg;
       const form=new FormData();
       form.append('metadata',new Blob([JSON.stringify({name:fileNameDatos(),mimeType:'application/json'})],{type:'application/json'}));
       form.append('file',new Blob([JSON.stringify({alumnos,nextId,config,ts:new Date().toISOString()})],{type:'application/json'}));
       const cr=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',{method:'POST',headers:{Authorization:'Bearer '+accessToken},body:form});
-      if(cr.ok){driveFileId=(await cr.json()).id;sdotSet('ok');slblSet(anioSel+' creado');poblarGrupos();}
+      if(cr.ok){driveFileId=(await cr.json()).id;cargaOk=true;sdotSet('ok');slblSet(anioSel+' creado');poblarGrupos();}
       else{sdotSet('err');slblSet('Error al crear');}
     }else{sdotSet('err');slblSet('Sin datos');}
-  }catch(e){sdotSet('err');slblSet('Error');}
+  }catch(e){
+    cargaOk=false;sdotSet('err');slblSet('Error al cargar');
+    alert('No se pudieron cargar los datos de '+anioSel+' ('+(e.message||e)+'). No se guarda nada hasta que cargue bien. Recarga la pagina.');
+  }
   renderLista();
   cargarLog();
 }
 async function guardarDrive(){
   if(!accessToken||!driveFileId)return;
+  if(!cargaOk){alert('Los datos todavia no se cargaron bien desde Drive: no se guardo. Recarga la pagina.');return;}
   sdotSet('spin');slblSet('Guardando...');
   const body=JSON.stringify({alumnos,nextId,config,ts:new Date().toISOString()});
   try{
@@ -335,7 +382,7 @@ function autoSave(){clearTimeout(saveTimer);saveTimer=setTimeout(()=>guardarDriv
 async function cargarLog(){
   if(!accessToken)return;
   try{
-    const r=await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileNameLog()}' and trashed=false&fields=files(id)`,{headers:{Authorization:'Bearer '+accessToken}});
+    const r=await fetch(`https://www.googleapis.com/drive/v3/files?q=name='${fileNameLog()}' and trashed=false&fields=files(id)&orderBy=modifiedTime desc`,{headers:{Authorization:'Bearer '+accessToken}});
     const d=await r.json();
     if(d.files&&d.files.length>0){
       logFileId=d.files[0].id;
