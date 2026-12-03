@@ -173,6 +173,8 @@ body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
 const CLIENT_ID='273094675027-kiqjh87f4bsnvb6sn7bhs8nfrsa242a9.apps.googleusercontent.com';
 const SCOPES='https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email';
 const CORREOS_AUTORIZADOS=['la.institutodeingles@gmail.com','alegalvez@gmail.com'];
+const CUENTA_PREFERIDA='la.institutodeingles@gmail.com'; // cuenta donde viven los datos (la misma que usa la PC)
+let emailActual='';
 let anioSel=new Date().getFullYear();
 const RECIBOS_FILE='academia_recibos.json';
 const RECIBO_SEMILLA=164;
@@ -195,7 +197,7 @@ async function validarCuenta(token){
   try{
     const r=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{headers:{Authorization:'Bearer '+token}});
     const d=await r.json();
-    if(d.email){const el=document.getElementById('mailSt');if(el)el.textContent=d.email;}
+    if(d.email){emailActual=d.email;const el=document.getElementById('mailSt');if(el)el.textContent=d.email;}
     return d.email&&CORREOS_AUTORIZADOS.some(c=>c.toLowerCase()===d.email.toLowerCase());
   }catch(e){return false;}
 }
@@ -211,7 +213,7 @@ function iniciarLogin(){
   const wait=()=>{
     if(typeof google==='undefined'){setTimeout(wait,200);return;}
     tokenClient=google.accounts.oauth2.initTokenClient({
-      client_id:CLIENT_ID,scope:SCOPES,
+      client_id:CLIENT_ID,scope:SCOPES,hint:CUENTA_PREFERIDA,
       callback:async(r)=>{
         if(r.error)return;
         const ok=await validarCuenta(r.access_token);
@@ -228,6 +230,11 @@ function iniciarLogin(){
     if(savedToken&&Date.now()<savedExp-60000){
       validarCuenta(savedToken).then(ok=>{
         if(!ok){accessToken=savedToken;rechazarCuenta();return;}
+        if(emailActual.toLowerCase()!==CUENTA_PREFERIDA){
+          // sesión guardada de otra cuenta: se descarta y se pide la cuenta correcta
+          localStorage.removeItem('academia_token');localStorage.removeItem('academia_token_exp');
+          tokenClient.requestAccessToken({prompt:''});return;
+        }
         accessToken=savedToken;mostrarApp();cargarDrive();
       });
     } else {tokenClient.requestAccessToken({prompt:''});}
